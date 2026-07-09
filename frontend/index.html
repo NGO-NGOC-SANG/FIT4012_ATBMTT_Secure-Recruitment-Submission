@@ -56,6 +56,7 @@
             margin: 0 0 10px 0;
             background: linear-gradient(to right, #38bdf8, #818cf8);
             -webkit-background-clip: text;
+            background-clip: text;
             -webkit-text-fill-color: transparent;
             letter-spacing: -0.025em;
         }
@@ -335,6 +336,13 @@
                         </div>
                     </div>
                     <div class="form-group">
+                        <label for="employerEmail">Email Nhà tuyển dụng <span style="color:var(--text-muted); font-weight:400;">(tùy chọn — gửi token tự động)</span></label>
+                        <div class="input-wrapper">
+                            <input type="email" id="employerEmail" name="employer_email" placeholder="VD: hr@company.com">
+                            <span style="position:absolute; right:12px; font-size:16px; pointer-events:none;">📧</span>
+                        </div>
+                    </div>
+                    <div class="form-group">
                         <label for="cvFile">Tệp CV (PDF/DOCX)</label>
                         <div class="input-wrapper">
                             <input type="file" id="cvFile" name="cv_file" required>
@@ -462,16 +470,24 @@
                     lastCvId = data.cv_id;
                     lastToken = data.access_token;
 
+                    // Xác định trạng thái gửi email
+                    const emailNote = data.email_sent
+                        ? `<br><span style="color:var(--accent-green);">📧 Token đã được gửi tự động đến email nhà tuyển dụng!</span>`
+                        : data.email_error
+                            ? `<br><span style="color:var(--accent-red);">⚠️ Gửi email thất bại: ${data.email_error}</span>`
+                            : `<br><span style="color:var(--text-muted);">📋 Chưa nhập email NTD — hãy tự copy token gửi cho họ.</span>`;
+
                     resultPanel.className = 'result-panel result-success';
                     document.getElementById('resultTitle').innerHTML = '✅ CV đã được mã hóa & gửi thành công!';
                     document.getElementById('resultContent').innerHTML = `
                         Nộp CV thành công! Tệp tin đã được mã hóa bằng thuật toán <strong>AES-256-GCM</strong>. Thông tin bảo mật để giải mã và tải xuống:<br><br>
                         🔹 <strong>CV ID:</strong> <code>${data.cv_id}</code><br>
                         🔹 <strong>Access Token:</strong> <code>${data.access_token}</code><br>
-                        🔹 <strong>Thời hạn liên kết:</strong> ${new Date(data.expire_time).toLocaleString()}<br><br>
+                        🔹 <strong>Thời hạn liên kết:</strong> ${new Date(data.expire_time).toLocaleString()}
+                        ${emailNote}<br><br>
                         <i>Nhấn nút "Copy thông tin..." ở Trình hỗ trợ Kiểm thử để điền nhanh dữ liệu này sang khu vực tải của Nhà tuyển dụng!</i>
                     `;
-                    addLocalLog('UPLOAD_CV', `Mã hóa CV thành công. CV ID: ${data.cv_id}`, 'SUCCESS');
+                    addLocalLog('UPLOAD_CV', `Mã hóa CV thành công. CV ID: ${data.cv_id}${data.email_sent ? ' | Email NTD đã gửi' : ''}`, 'SUCCESS');
                 } else {
                     resultPanel.className = 'result-panel result-error';
                     document.getElementById('resultTitle').innerHTML = '❌ Lỗi Upload';
@@ -621,12 +637,26 @@
             const nonce = generateNonce();
             const timestamp = Date.now().toString();
 
-            addLocalLog('TEST_HELPER', 'Bắt đầu giả lập tấn công Replay. Gửi request tải lần 1...', 'SUCCESS');
-            // Request lần 1: Đạt thành công
-            await performDownload(lastCvId, lastToken, nonce, timestamp);
+            addLocalLog('TEST_HELPER', '⚔️ Bước 1: Đăng ký nonce với server (không tải file)...', 'SUCCESS');
 
-            // Request lần 2: Tấn công replay (gửi lại đúng nonce và timestamp đó)
-            addLocalLog('TEST_HELPER', 'Gửi request tải lần 2 với cùng Nonce và Timestamp (Replay)...', 'SUCCESS');
+            // Request lần 1: Gửi để đăng ký nonce, KHÔNG trigger download
+            try {
+                const res1 = await fetch(`/api/download/${lastCvId}?token=${lastToken}&nonce=${nonce}&timestamp=${timestamp}`);
+                if (res1.ok) {
+                    await res1.blob(); // Đọc hết response nhưng không tạo link tải
+                    addLocalLog('TEST_HELPER', '✅ Bước 1 xong: Nonce đã được server ghi nhận. Giờ kẻ tấn công gửi lại đúng request đó...', 'SUCCESS');
+                } else {
+                    const d = await res1.json();
+                    addLocalLog('TEST_HELPER', `Request lần 1 thất bại: ${d.error}`, 'FAILED');
+                    return;
+                }
+            } catch (err) {
+                addLocalLog('TEST_HELPER', 'Lỗi kết nối request lần 1.', 'FAILED');
+                return;
+            }
+
+            // Request lần 2: Kẻ tấn công replay cùng nonce & timestamp → BỊ CHẶN!
+            addLocalLog('TEST_HELPER', '🔁 Bước 2: Gửi lại ĐÚNG request đó (cùng Nonce + Timestamp) — mô phỏng Replay Attack...', 'SUCCESS');
             await performDownload(lastCvId, lastToken, nonce, timestamp);
         }
 

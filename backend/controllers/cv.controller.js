@@ -3,6 +3,7 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const crypto = require('crypto');
 const { encryptBuffer, decryptBuffer } = require('../crypto/aes_gcm');
+const { sendTokenEmail } = require('../services/email.service');
 
 const DB_PATH = path.join(__dirname, '../database.json');
 const UPLOADS_DIR = path.join(__dirname, '../uploads');
@@ -99,7 +100,7 @@ if (SECRET_KEY.length !== 32) {
 
 const cvController = {
     // API: Tải lên CV (Upload)
-    uploadCV: (req, res) => {
+    uploadCV: async (req, res) => {
         const clientIp = req.ip || req.connection.remoteAddress;
 
         try {
@@ -129,7 +130,7 @@ const cvController = {
                 return res.status(400).json({ error: 'Vui lòng chọn file CV' });
             }
 
-            const { candidate_id, job_id, allowed_ip } = req.body;
+            const { candidate_id, job_id, allowed_ip, employer_email } = req.body;
             if (!candidate_id || !job_id || !allowed_ip) {
                 return res.status(400).json({ error: 'Thiếu candidate_id, job_id hoặc allowed_ip' });
             }
@@ -172,12 +173,35 @@ const cvController = {
             // Ghi log
             writeLog('UPLOAD_CV', clientIp, `Candidate: ${candidate_id}, CV: ${cv_id}`, 'SUCCESS');
 
+            // Gửi email thông báo token cho nhà tuyển dụng (bất đồng bộ, không chặn response)
+            const emailStatus = { sent: false, error: null };
+            if (employer_email) {
+                try {
+                    await sendTokenEmail(
+                        employer_email,
+                        candidate_id,
+                        job_id,
+                        cv_id,
+                        token,
+                        expire_time
+                    );
+                    emailStatus.sent = true;
+                    writeLog('EMAIL_SENT', clientIp, `Token email sent to: ${employer_email} for CV: ${cv_id}`, 'SUCCESS');
+                } catch (emailError) {
+                    emailStatus.error = emailError.message;
+                    writeLog('EMAIL_SENT', clientIp, `Failed to send email to: ${employer_email}. Error: ${emailError.message}`, 'FAILED');
+                    console.warn('⚠️  Gửi email thất bại (upload vẫn thành công):', emailError.message);
+                }
+            }
+
             // Trả về kết quả cho ứng viên (cung cấp token để đưa cho nhà tuyển dụng)
             res.status(200).json({
                 message: 'Upload và mã hoá CV thành công!',
                 cv_id: cv_id,
                 access_token: token,
-                expire_time: expire_time
+                expire_time: expire_time,
+                email_sent: emailStatus.sent,
+                email_error: emailStatus.error || undefined
             });
 
         } catch (error) {
